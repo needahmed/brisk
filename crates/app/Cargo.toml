@@ -1,0 +1,13 @@
+[package]
+name = "brisk"
+description = "A fast file explorer for Windows 11"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+brisk-core.workspace = true
+brisk-draw.workspace = true
+brisk-platform.workspace = true
+windows.workspace = true
+windows-core.workspace = true

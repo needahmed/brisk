@@ -1,0 +1,3 @@
+# The program brings the C runtime along, so that it runs where the Visual C++ package is missing.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

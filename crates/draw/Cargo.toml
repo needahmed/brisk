@@ -1,0 +1,12 @@
+[package]
+name = "brisk-draw"
+description = "Direct2D drawing, colours, springs and rectangles; based on Smooth's compose, motion and shapes crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true

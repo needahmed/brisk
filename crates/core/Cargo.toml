@@ -1,0 +1,6 @@
+[package]
+name = "brisk-core"
+description = "Everything that can be decided without asking Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true

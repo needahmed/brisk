@@ -1,0 +1,11 @@
+[package]
+name = "brisk-platform"
+description = "Folders, drives, icons, file operations, clipboard: everything asked of Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+brisk-core.workspace = true
+windows.workspace = true
+windows-core.workspace = true
