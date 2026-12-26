@@ -103,7 +103,15 @@ what can be clicked, so the two never disagree.
   links, as in `C:\Windows\WinSxS`) count each time, as they do in File Explorer. `≥` means that something could not be read.
 - Folders on USB sticks do not notice changes made by other programs until F5, so that a stick can always be taken out.
 
-## Licences
+## Licence
 
-`draw` contains code from the `motion`, `shapes` and `compose` crates of [Smooth](https://github.com/fursonek/smooth), under MIT or
-Apache-2.0; see its folder. No licence has been chosen for the rest yet.
+Brisk is free software under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). You may use, change and share it; who
+passes on a changed version has to pass on its source under the same licence. It comes without any warranty.
+
+Brisk owes its design, its architecture and some of its code to [Smooth](https://github.com/fursonek/smooth) by the Smooth contributors:
+
+- Parts of `core`, `platform` and `app` come from Smooth's crates of that kind, which are GPL-3.0-only: the text field, icons as
+  pictures, starting threads, messages to the window, and part of drag and drop. They were changed for Brisk in December 2026.
+- `draw` contains code from Smooth's `motion`, `shapes` and `compose`, which are under MIT or Apache-2.0; see its folder.
+
+What else is in the program is listed in [THIRD-PARTY.md](THIRD-PARTY.md). Brisk is not made or endorsed by the authors of Smooth.

@@ -4,6 +4,7 @@ description = "A fast file explorer for Windows 11"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 brisk-core.workspace = true
