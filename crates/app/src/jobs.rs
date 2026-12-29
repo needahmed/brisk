@@ -1,6 +1,7 @@
 //! Slow work, on threads of its own. Every answer is a message, and the window sleeps until one comes.
 use crate::sizes::What;
 use brisk_core::filter::Filter;
+use brisk_core::path;
 use brisk_core::sort::{sorted, Order};
 use brisk_core::Entry;
 use brisk_platform::dir::{self, Fault};
@@ -50,6 +51,8 @@ pub enum Msg {
     /// Brisk opens folders from now on, or no longer.
     Usual(bool, Result<(), String>),
     Drives(Vec<Drive>),
+    /// Somebody has told a server who they are, or left it at `Ok(false)`.
+    Signed(Result<bool, String>),
     Face(String, Option<Face>),
     Icon(i32, Option<Pixels>),
     Thumb(String, Option<Pixels>),
@@ -105,7 +108,8 @@ pub fn list(link: &Link, tab: u64, run: u64, path: String, order: Order, hidden:
         let l = link.clone();
         // Listening starts before reading, or a change in between would be missed.
         // To listen is to keep the folder open, and a stick with something open cannot be taken out safely.
-        let watch = if drives::loose(&path) { None } else { Watch::new(&path, move || l.send(Msg::Changed { tab, run })) };
+        // What a server shares cannot be listened to.
+        let watch = if drives::loose(&path) || path::server(&path).is_some() { None } else { Watch::new(&path, move || l.send(Msg::Changed { tab, run })) };
         let what = dir::read(&path, &stop);
         let order = what.as_ref().map(|e| arrange(e, order, hidden)).unwrap_or_default();
         if !stop.load(Relaxed) {
@@ -186,6 +190,11 @@ pub fn usual(link: &Link, on: bool) {
 pub fn look_for_drives(link: &Link) {
     let link = link.clone();
     thread("drives", move || link.send(Msg::Drives(brisk_platform::drives::list())));
+}
+
+pub fn sign_in(link: &Link, path: String) {
+    let link = link.clone();
+    shell_thread("sign in", move || link.send(Msg::Signed(brisk_platform::net::sign_in(link.window.load(Relaxed), &path))));
 }
 
 const READ: usize = 64 * 1024;

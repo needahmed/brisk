@@ -1,7 +1,7 @@
 //! Reading folders. Windows hands over names, sizes, dates and attributes in large blocks, so a folder is a handful of
 //! calls however many files it has, and nothing has to be asked about a single one.
 use crate::util::long;
-use brisk_core::entry::{DIRECTORY, FETCH, LINK, REPARSE};
+use brisk_core::entry::{DIRECTORY, FETCH, HIDDEN, LINK, REPARSE};
 use brisk_core::Entry;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Condvar, Mutex};
@@ -21,10 +21,11 @@ pub enum Fault {
     Other(String),
 }
 impl Fault {
-    fn of(e: Error) -> Fault {
+    pub(crate) fn of(e: Error) -> Fault {
         match WIN32_ERROR::from_error(&e) {
             Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_INVALID_NAME | ERROR_BAD_NETPATH | ERROR_BAD_NET_NAME) => Fault::Missing,
-            Some(ERROR_ACCESS_DENIED) => Fault::Denied,
+            Some(ERROR_NO_NET_OR_BAD_PATH | ERROR_NO_NETWORK | ERROR_NETWORK_UNREACHABLE | ERROR_HOST_UNREACHABLE) => Fault::Missing,
+            Some(ERROR_ACCESS_DENIED | ERROR_LOGON_FAILURE | ERROR_INVALID_PASSWORD | ERROR_ACCOUNT_RESTRICTION | ERROR_NO_SUCH_LOGON_SESSION) => Fault::Denied,
             Some(ERROR_DIRECTORY | ERROR_INVALID_PARAMETER) => Fault::NotAFolder,
             _ => Fault::Other(e.message()),
         }
@@ -67,6 +68,16 @@ impl Raw<'_> {
 }
 /// `each` says whether to go on.
 fn scan(path: &str, buf: &mut Block, mut each: impl FnMut(Raw) -> bool) -> std::result::Result<(), Fault> {
+    if let Some(server) = brisk_core::path::server(path) {
+        for name in crate::net::shares(server)? {
+            // Whoever shares a folder under such a name does not want it to be seen.
+            let attrs = DIRECTORY | if name.ends_with('$') { HIDDEN } else { 0 };
+            if !each(Raw { name: &name.encode_utf16().collect::<Vec<_>>(), size: 0, modified: 0, attrs }) {
+                return Err(Fault::Stopped);
+            }
+        }
+        return Ok(());
+    }
     let h = folder(path, Default::default()).map_err(Fault::of)?;
     let bytes = buf.len() * 8;
     let mut first = true;
@@ -284,6 +295,20 @@ mod tests {
         let no = AtomicBool::new(false);
         assert_eq!(read(&s.at("nothing"), &no), Err(Fault::Missing));
         assert_eq!(read(&s.at("file"), &no), Err(Fault::NotAFolder));
+    }
+    #[test]
+    fn a_server_is_a_folder_of_what_it_shares() {
+        let no = AtomicBool::new(false);
+        // Not every computer shares its disks, but where it does, they lead to the same files.
+        let Ok(e) = read(r"\\localhost", &no) else { return };
+        assert!(e.iter().all(|e| e.is_dir() && e.hidden() == e.name.ends_with('$')));
+        if let Some(c) = e.iter().find(|e| &*e.name == "C$") {
+            let far = c.path(r"\\localhost");
+            assert_eq!(far, r"\\localhost\C$");
+            if let Ok(far) = read(&far, &no) {
+                assert!(far.iter().any(|e| e.name.eq_ignore_ascii_case("windows")));
+            }
+        }
     }
     #[test]
     fn deeper_than_260_characters() {

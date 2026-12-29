@@ -17,6 +17,9 @@ Get `Brisk.exe` from the [latest release](../../releases/latest) and start it. T
 - Tabs, a side bar with places, pins and drives that unfold into a tree of folders, details and pictures, preview with Space.
 - **Folders show their size.** On an SSD it is counted by itself, for ten seconds at most; elsewhere, or if it takes longer, point at
   the folder and press *Count*.
+- **The cloud and the network are folders like any other.** OneDrive and programs like it stand beside the drives. A file that is
+  only in the cloud has a small cloud beside its size, and is never fetched unasked. `\\server` in the address shows what
+  that computer shares.
 - **Two folders side by side** (Ctrl+3), with Ctrl+F5 to copy and Ctrl+F6 to move to the other side.
 - **Many new names at once** (select several, F2): find and replace, or whole new names with numbers. Every name is shown before
   anything happens, and either all are renamed or none.
@@ -87,7 +90,7 @@ Settings are in `%LOCALAPPDATA%\Brisk\config.txt`; `BRISK_HOME` puts them elsewh
 | Crate | |
 |---|---|
 | `core` | what needs no Windows: sorting, filtering, selecting, paths, history, text fields |
-| `platform` | what asks Windows: folders, watching, drives, icons, file operations, clipboard, menus |
+| `platform` | what asks Windows: folders, watching, drives, servers, icons, file operations, clipboard, menus |
 | `draw` | Direct2D on a transparent picture in the window |
 | `app` | tabs, what happens on a click, what it looks like, the window |
 
@@ -101,6 +104,8 @@ what can be clicked, so the two never disagree.
 - Searching does not follow links (junctions) to other places. Opening the link and searching there works.
 - What other programs change deep inside a folder is seen in its size only after F5 or some minutes. Files with several names (hard
   links, as in `C:\Windows\WinSxS`) count each time, as they do in File Explorer. `≥` means that something could not be read.
+- The computers in the network are not listed by themselves; one has to know the name of a server. Folder sizes there are counted only
+  when asked for.
 - Folders on USB sticks do not notice changes made by other programs until F5, so that a stick can always be taken out.
 
 ## Licence

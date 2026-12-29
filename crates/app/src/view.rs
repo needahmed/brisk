@@ -11,13 +11,13 @@ use brisk_core::sort::By;
 use brisk_core::{fmt, path};
 use brisk_draw::{rect, Align, Bitmap, Color, Painter, Palette, Rect, TextStyle};
 use brisk_platform::dir::Fault;
-use brisk_platform::drives::Kind;
 use brisk_platform::util;
 use std::rc::Rc;
 use std::time::Instant;
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
+    use brisk_platform::drives::Kind;
     pub const BACK: char = '\u{E72B}';
     pub const FORWARD: char = '\u{E72A}';
     pub const UP: char = '\u{E74A}';
@@ -63,6 +63,7 @@ pub mod g {
     pub const USB: char = '\u{E88E}';
     pub const NETWORK: char = '\u{E968}';
     pub const DISC: char = '\u{E958}';
+    pub const CLOUD: char = '\u{E753}';
     pub const MINIMIZE: char = '\u{E921}';
     pub const MAXIMIZE: char = '\u{E922}';
     pub const RESTORE: char = '\u{E923}';
@@ -79,6 +80,23 @@ pub mod g {
             _ => FOLDER,
         }
     }
+    pub fn drive(kind: Kind) -> char {
+        match kind {
+            Kind::Fixed => DRIVE,
+            Kind::Removable => USB,
+            Kind::Network => NETWORK,
+            Kind::Disc => DISC,
+            Kind::Cloud => CLOUD,
+        }
+    }
+}
+/// What stands for a folder: if it is in the side bar the same as there.
+fn mark(a: &App, p: &str) -> char {
+    let place = a.places.iter().find(|x| x.path == p).map(|x| g::place(x.name));
+    let drive = a.drives.iter().find(|d| d.path == p).map(|d| g::drive(d.kind));
+    // A whole server, or a folder it shares, is what a network drive is without a letter.
+    let shared = path::remote(p) && path::disk(p) == p;
+    place.or(drive).unwrap_or(if shared { g::NETWORK } else { g::FOLDER })
 }
 
 /// The size of names, and of what is typed.
@@ -243,7 +261,7 @@ fn tabs(u: &mut Ui, a: &mut App, mut r: Rect) {
         if a.target.as_ref().is_some_and(|d| d.item.is_none() && d.path == t.path) && a.hovers(b) {
             u.p.stroke(b, 8.0, 1.5, c.accent);
         }
-        let glyph = if t.search.is_some() { g::SEARCH } else { a.places.iter().find(|p| p.path == t.path).map_or(g::FOLDER, |p| g::place(p.name)) };
+        let glyph = if t.search.is_some() { g::SEARCH } else { mark(a, &t.path) };
         u.p.icon(glyph, s.cut_left(16.0), 13.0, if on { c.accent } else { c.dim });
         s.cut_left(7.0);
         u.text(&t.title(), s, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
@@ -324,7 +342,7 @@ fn tools(u: &mut Ui, a: &mut App, r: Rect) {
     let steps = path::crumbs(&t.path);
     let label = |i: usize| -> String {
         let (name, p) = &steps[i];
-        match a.drives.iter().find(|d| i == 0 && d.path() == *p) {
+        match a.drives.iter().find(|d| i == 0 && d.path == *p) {
             Some(d) if steps.len() == 1 => d.name(),
             _ => name.clone(),
         }
@@ -394,19 +412,13 @@ fn side(u: &mut Ui, a: &mut App, r: Rect) {
         s.y += 8.0;
         u.text("Pinned", line(&mut s, 24.0).inset(12.0, 0.0), 11.5, 600, c.faint);
         for p in &a.cfg.pins {
-            limb(u, a, room, &mut s, g::FOLDER, path::name(p), p, 30.0);
+            limb(u, a, room, &mut s, mark(a, p), path::name(p), p, 30.0);
         }
     }
     s.y += 8.0;
     u.text("Drives", line(&mut s, 24.0).inset(12.0, 0.0), 11.5, 600, c.faint);
     for d in &a.drives {
-        let glyph = match d.kind {
-            Kind::Fixed => g::DRIVE,
-            Kind::Removable => g::USB,
-            Kind::Network => g::NETWORK,
-            Kind::Disc => g::DISC,
-        };
-        let b = limb(u, a, room, &mut s, glyph, &d.name(), &d.path(), if d.total > 0 { 56.0 } else { 30.0 });
+        let b = limb(u, a, room, &mut s, g::drive(d.kind), &d.name(), &d.path, if d.total > 0 { 56.0 } else { 30.0 });
         if d.total > 0 {
             let used = 1.0 - d.free as f32 / d.total as f32;
             let track = rect(b.x + 46.0, b.y + 30.0, b.w - 58.0, 4.0);
@@ -492,7 +504,7 @@ fn sheet(u: &mut Ui, a: &mut App, r: Rect, want: &mut Vec<Want>, two: bool) {
     let mut s = r;
     if two {
         let mut h = s.cut_top(HEAD).inset(14.0, 0.0);
-        u.p.icon(g::FOLDER, h.cut_left(16.0), 12.5, if a.asleep { c.dim } else { c.accent });
+        u.p.icon(mark(a, &a.tab().path), h.cut_left(16.0), 12.5, if a.asleep { c.dim } else { c.accent });
         h.cut_left(8.0);
         let (name, up) = (a.tab().title(), path::parent(&a.tab().path).unwrap_or_default());
         let w = u.p.measure(&name, 12.5, 600) + 10.0;
@@ -670,6 +682,10 @@ fn row(u: &mut Ui, a: &App, i: u32, r: Rect, deep: bool, now: &fmt::When, want: 
     }
     if size.w > 0.0 {
         let cell = rect(size.x, size.y, size.w - 8.0, size.h);
+        // So much is not here yet, but in the cloud.
+        if e.away() {
+            u.p.icon(g::CLOUD, rect(cell.x + 2.0, cell.y, 14.0, cell.h), 12.0, c.faint.alpha(c.faint.a * k));
+        }
         let say = |s: &str, col: Color| u.aligned(s, cell, 12.0, col, Align::Right);
         match a.size_of(i) {
             _ if !e.is_dir() => say(&fmt::size(e.size), dim),
@@ -718,6 +734,11 @@ fn tile(u: &mut Ui, a: &App, i: u32, r: Rect, want: &mut Vec<Want>) {
             }
         }
     }
+    if e.away() {
+        let b = rect(pic.right() - 18.0, pic.bottom() - 18.0, 20.0, 20.0);
+        u.p.fill(b, 10.0, c.pop);
+        u.p.icon(g::CLOUD, b, 11.0, c.dim.alpha(c.dim.a * k));
+    }
     let name = rect(r.x + 4.0, pic.bottom() + 5.0, r.w - 8.0, r.bottom() - pic.bottom() - 6.0);
     match &a.rename {
         Some((at, t)) if *at == i => rename(u, t, rect(name.x - 4.0, name.y, name.w + 8.0, 24.0)),
@@ -732,8 +753,12 @@ fn tile(u: &mut Ui, a: &App, i: u32, r: Rect, want: &mut Vec<Want>) {
 fn empty(u: &mut Ui, a: &App, r: Rect, late: bool) {
     let c = u.c;
     let t = a.tab();
+    let (far, whole) = (path::remote(&t.path), path::server(&t.path));
+    let locked = far && t.fault == Some(Fault::Denied);
     let (glyph, head, more) = match (&t.fault, &t.search) {
         _ if late => (g::REFRESH, "Reading…".to_string(), String::new()),
+        (Some(Fault::Missing), _) if whole.is_some() => (g::NETWORK, "Nobody answers by that name".into(), t.path.clone()),
+        (Some(Fault::Denied), _) if far => (g::NETWORK, "The server does not let you look in here".into(), t.path.clone()),
         (Some(Fault::Missing), _) => (g::WARNING, "This folder is not there".into(), t.path.clone()),
         (Some(Fault::Denied), _) => (g::WARNING, "Windows does not let you look in here".into(), t.path.clone()),
         (Some(Fault::Other(e)), _) => (g::WARNING, "This folder cannot be read".into(), e.trim().into()),
@@ -742,6 +767,7 @@ fn empty(u: &mut Ui, a: &App, r: Rect, late: bool) {
         (None, Some((q, true))) => (g::SEARCH, "Nothing found".into(), format!("No name below this folder has “{q}” in it")),
         (None, None) if !t.filter.is_empty() => (g::SEARCH, "Nothing here by that name".into(), "Press Enter to search the folders below".into()),
         (None, None) if t.since.is_some() => return,
+        (None, None) if whole.is_some() => (g::NETWORK, "Nothing is shared here".into(), t.path.clone()),
         (None, None) => (g::FOLDER, "This folder is empty".into(), String::new()),
     };
     let m = r.center(r.w - 40.0, 110.0);
@@ -751,6 +777,13 @@ fn empty(u: &mut Ui, a: &App, r: Rect, late: bool) {
     };
     center(&head, 54.0, 15.0, 600, c.dim);
     center(&more, 78.0, 12.5, 400, c.faint);
+    if locked && !late {
+        let b = rect(m.cx() - 42.0, m.y + 114.0, 84.0, 30.0);
+        u.p.fill(b, 8.0, c.well);
+        u.glow(a, b, 8.0, &Act::SignIn);
+        u.p.text("Sign in", b, TextStyle { size: 12.5, weight: 600, align: Align::Center, color: c.accent, wrap: false, mono: false });
+        u.spot(b, Act::SignIn);
+    }
 }
 
 fn status(u: &mut Ui, a: &App, r: Rect) {
@@ -769,6 +802,11 @@ fn status(u: &mut Ui, a: &App, r: Rect) {
             // Folders nobody has counted may be among them.
             let part = on.iter().any(|i| t.entry(*i).is_dir() && !matches!(a.size_of(*i), sizes::Shown::Known(w) if !w.part));
             s += &format!(", {}", heavy(bytes, part));
+        }
+        match on.iter().filter(|i| t.entry(**i).away()).count() {
+            0 => {}
+            n if n == on.len() => s += ", only in the cloud",
+            n => s += &format!(", {} only in the cloud", fmt::count(n)),
         }
     }
     u.text(&s, r, 12.0, 400, c.dim);
@@ -852,6 +890,12 @@ fn preview(u: &mut Ui, a: &App, all: Rect) {
             u.p.unclip();
         }
         Some(Shown::Nothing) => u.aligned("No preview for this", s, TEXT, c.dim, Align::Center),
+        Some(Shown::Away) => {
+            let m = s.center(s.w, 88.0);
+            u.p.icon(g::CLOUD, rect(m.x, m.y, m.w, 36.0), 28.0, c.faint);
+            u.aligned("This is only in the cloud", rect(m.x, m.y + 42.0, m.w, 20.0), TEXT, c.dim, Align::Center);
+            u.aligned("Press Enter to open it and bring it here", rect(m.x, m.y + 64.0, m.w, 20.0), 12.0, c.faint, Align::Center);
+        }
         None => u.aligned("Loading…", s, TEXT, c.faint, Align::Center),
     }
 }

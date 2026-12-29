@@ -8,17 +8,36 @@ pub fn join(dir: &str, name: &str) -> String {
     }
 }
 
-/// How much of a path cannot be left by going up: `C:\` or `\\server\share`.
+/// How much of a path cannot be left by going up: `C:\` or `\\server`.
 fn root(p: &str) -> usize {
+    if remote(p) {
+        return p[2..].find('\\').map_or(p.len(), |i| i + 2);
+    }
+    disk(p).len()
+}
+
+/// The disk something is on: `C:\` or `\\server\share`. Between two of them files have to be copied.
+pub fn disk(p: &str) -> &str {
     if let Some(rest) = p.strip_prefix(r"\\") {
         let mut n = rest.match_indices('\\').map(|m| m.0 + 2);
         n.next();
-        return n.next().unwrap_or(p.len());
+        return &p[..n.next().unwrap_or(p.len())];
     }
     if p.as_bytes().get(1) == Some(&b':') {
-        return p.len().min(3);
+        return p.get(..3).unwrap_or(p);
     }
-    0
+    ""
+}
+
+/// Whether this is in the network by its name, as `\\server\share\…` is. `\\?\C:` is only another way to write a path.
+pub fn remote(p: &str) -> bool {
+    p.strip_prefix(r"\\").is_some_and(|r| !r.starts_with(['?', '.', '\\']) && !r.is_empty())
+}
+
+/// The name of a server, if this is all there is. It has no files, only folders that it shares.
+pub fn server(p: &str) -> Option<&str> {
+    let s = p.trim_end_matches('\\').strip_prefix(r"\\")?;
+    (remote(p) && !s.contains('\\')).then_some(s)
 }
 
 pub fn parent(p: &str) -> Option<String> {
@@ -35,7 +54,7 @@ pub fn name(p: &str) -> &str {
     let r = root(p);
     let body = p.trim_end_matches('\\');
     if body.len() <= r {
-        return body;
+        return server(p).unwrap_or(body);
     }
     &body[body.rfind('\\').map_or(0, |i| i + 1)..]
 }
@@ -147,8 +166,12 @@ mod tests {
         assert_eq!(parent(r"C:\a").as_deref(), Some(r"C:\"));
         assert_eq!(parent(r"C:\"), None);
         assert_eq!(parent(r"\\srv\share\x").as_deref(), Some(r"\\srv\share"));
-        assert_eq!(parent(r"\\srv\share"), None);
-        assert_eq!(parent(r"\\srv\share\"), None);
+        assert_eq!(parent(r"\\srv\share").as_deref(), Some(r"\\srv"));
+        assert_eq!(parent(r"\\srv\share\").as_deref(), Some(r"\\srv"));
+        assert_eq!(parent(r"\\srv"), None);
+        assert_eq!(parent(r"\\srv\"), None);
+        assert_eq!(parent(r"\\?\C:\a").as_deref(), Some(r"\\?\C:"));
+        assert_eq!(parent(r"\\?\C:"), None);
         assert_eq!(parent(""), None);
     }
     #[test]
@@ -156,7 +179,8 @@ mod tests {
         let c = |p| crumbs(p).into_iter().map(|c| format!("{}={}", c.0, c.1)).collect::<Vec<_>>();
         assert_eq!(c(r"C:\a\b"), [r"C:=C:\", r"a=C:\a", r"b=C:\a\b"]);
         assert_eq!(c(r"C:\"), [r"C:=C:\"]);
-        assert_eq!(c(r"\\srv\share\x"), [r"\\srv\share=\\srv\share", r"x=\\srv\share\x"]);
+        assert_eq!(c(r"\\srv\share\x"), [r"srv=\\srv", r"share=\\srv\share", r"x=\\srv\share\x"]);
+        assert_eq!(c(r"\\srv"), [r"srv=\\srv"]);
     }
     #[test]
     fn typing() {
@@ -175,7 +199,20 @@ mod tests {
         assert_eq!(t(r"..\y"), r"D:\work\y");
         assert_eq!(t(r"C:\..\..\a"), r"C:\a");
         assert_eq!(t(r"\\srv\share\a\.."), r"\\srv\share");
+        assert_eq!(t(r"\\srv\"), r"\\srv");
+        assert_eq!(t("//srv/share/"), r"\\srv\share");
+        assert_eq!(t(r"\\srv\share\..\.."), r"\\srv");
         assert_eq!(t("100% sure"), r"D:\work\x\100% sure");
+    }
+    #[test]
+    fn in_the_network() {
+        assert_eq!([r"\\srv", r"\\srv\", r"\\10.0.0.2"].map(server), [Some("srv"), Some("srv"), Some("10.0.0.2")]);
+        for no in [r"\\srv\share", r"\\", r"\\\", r"\\?\C:\", r"\\?", r"\\.\pipe", r"C:\", "srv", ""] {
+            assert_eq!(server(no), None, "{no}");
+        }
+        assert!(remote(r"\\srv") && remote(r"\\srv\share\x") && !remote(r"\\?\C:\x") && !remote(r"C:\x"));
+        assert_eq!([r"C:\a\b", "c:", r"\\srv\one\x", r"\\srv\one", r"\\srv", ""].map(disk), [r"C:\", "c:", r"\\srv\one", r"\\srv\one", r"\\srv", ""]);
+        assert_eq!(disk("é:"), "");
     }
     #[test]
     fn names() {

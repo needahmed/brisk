@@ -62,6 +62,8 @@ pub enum Act {
     Weigh(Vec<String>),
     /// Unfold a folder in the side bar, or fold it: the place it hangs from, and the folder.
     Fold(String, String),
+    /// Tell the server who one is.
+    SignIn,
     /// How the program is set.
     Options,
     /// Be the program that opens folders.
@@ -171,6 +173,8 @@ pub struct Preview {
 pub enum Shown {
     Picture(Rc<Bitmap>),
     Text(Vec<String>),
+    /// It would have to be fetched first.
+    Away,
     Nothing,
 }
 pub struct Toast {
@@ -509,6 +513,12 @@ impl App {
                 Err(e) => self.say(e, true, false),
             },
             Msg::Drives(d) => self.drives = d,
+            Msg::Signed(Ok(true)) => {
+                let (link, locked) = (self.link.clone(), |t: &Tab| t.fault == Some(Fault::Denied) && path::remote(&t.path));
+                self.tabs.iter_mut().filter(|t| locked(t)).for_each(|t| t.refresh(&link, show));
+            }
+            Msg::Signed(Ok(false)) => {}
+            Msg::Signed(Err(e)) => self.say(e, true, false),
             Msg::Face(k, f) => drop(self.faces.insert(k, f)),
             Msg::Icon(i, p) => drop(self.icons.insert(i, bitmap(p))),
             Msg::Thumb(k, p) => {
@@ -602,10 +612,23 @@ impl App {
     pub fn folder(&self) -> String {
         self.tab().path.clone()
     }
+    /// A server is a list of what it shares. Nothing can be made, moved or renamed there, only in the folders below.
+    fn listed_only(&self, act: &Act) -> bool {
+        let t = self.tab();
+        path::server(&t.path).is_some()
+            && match act {
+                Act::NewFolder | Act::NewFile | Act::Paste | Act::Terminal => true,
+                Act::Cut | Act::Rename | Act::Bin | Act::Erase | Act::Across { cut: true } => t.search.is_none(),
+                _ => false,
+            }
+    }
     pub fn act(&mut self, act: Act) {
         self.dirty = true;
         if !matches!(act, Act::Nothing) {
             self.menu = None;
+        }
+        if self.listed_only(&act) {
+            return self.say("This is only the list of what the server shares".into(), true, false);
         }
         match act {
             Act::Nothing | Act::CloseMenu => {}
@@ -617,6 +640,7 @@ impl App {
             Act::Weigh(p) => self.weigh_these(&p),
             Act::Fold(root, p) => self.fold(&root, &p),
             Act::Options => self.menu = Some(self.menu_of_options()),
+            Act::SignIn => jobs::sign_in(&self.link, self.folder()),
             Act::Usual(on) => jobs::usual(&self.link, on),
             Act::Batch(go) => self.end_batch(go),
             Act::NewTab => {
@@ -880,9 +904,10 @@ impl App {
         let i = t.sel.focus.filter(|i| t.sel.has(*i))?;
         let (e, path) = (t.entry(i), t.path_of(i));
         let about = if e.is_dir() { "Folder".into() } else { format!("{} · {}", fmt::size(e.size), fmt::date(&util::local(e.modified), &util::now())) };
-        // Files in the cloud would have to be fetched first.
-        let shown = if e.is_dir() || e.away() {
+        let shown = if e.is_dir() {
             Some(Shown::Nothing)
+        } else if e.away() {
+            Some(Shown::Away)
         } else {
             jobs::preview(&self.link, path.clone(), e.ext(), (900.0 * self.scale) as u32);
             None
@@ -1440,7 +1465,7 @@ impl App {
         };
         let (x, y) = (x as f32 / self.scale, y as f32 / self.scale);
         let was = self.target.take();
-        let into = |path: &str| Some(Target { path: path.into(), item: None });
+        let into = |p: &str| path::server(p).is_none().then(|| Target { path: p.into(), item: None });
         // A row under the pointer may have a button that is of no use now.
         self.target = match self.spot(x, y).filter(|a| !matches!(a, Act::Weigh(_))) {
             Some(Act::Go(p) | Act::Fold(_, p)) => into(p),
@@ -1483,7 +1508,7 @@ impl App {
         use crate::view::g;
         let t = self.tab();
         let on = t.sel.list(&t.view);
-        let mut v = vec![];
+        let mut v: Vec<Item> = vec![];
         if on.is_empty() {
             v.push(Item::new(g::FOLDER_NEW, "New folder", "Ctrl+Shift+N", Act::NewFolder));
             v.push(Item::new(g::FILE, "New text file", "", Act::NewFile));
@@ -1537,6 +1562,12 @@ impl App {
         v.push(Item::new(g::TERMINAL, "Open terminal here", "", Act::Terminal));
         v.push(Item::new(g::INFO, "Properties", "Alt+Enter", Act::Properties));
         v.push(Item::new(g::MORE, "More from Windows", "", Act::More));
+        // What cannot be done here is not offered, nor the lines around it.
+        v.retain(|i| !self.listed_only(&i.act));
+        v.dedup_by(|a, b| a.is_line() && b.is_line());
+        if v.first().is_some_and(Item::is_line) {
+            v.remove(0);
+        }
         Menu::new(v, x, y)
     }
     fn menu_of_options(&self) -> Menu {
@@ -1601,7 +1632,7 @@ fn palette(l: &Look) -> Palette {
 /// Between disks files are copied, on the same one they are moved, unless a key says otherwise. Never into themselves.
 fn way(files: &[String], to: &str, ctrl: bool, shift: bool) -> Way {
     let there = files.iter().all(|f| path::parent(f).is_some_and(|p| p.trim_end_matches('\\').eq_ignore_ascii_case(to.trim_end_matches('\\'))));
-    let disk = |p: &str| path::crumbs(p).first().map(|c| c.0.to_lowercase());
+    let disk = |p: &str| path::disk(p).to_lowercase();
     if files.iter().any(|f| path::within(to, f)) || (there && !ctrl) {
         Way::No
     } else if ctrl || (!shift && files.iter().any(|f| disk(f) != disk(to))) {
@@ -1621,6 +1652,9 @@ mod tests {
         assert_eq!(way(&f(&[r"C:\a\x"]), r"c:\b", true, false), Way::Copy);
         assert_eq!(way(&f(&[r"C:\a\x"]), r"D:\", false, false), Way::Copy);
         assert_eq!(way(&f(&[r"C:\a\x"]), r"D:\", false, true), Way::Move);
+        // What one server shares can be on several disks.
+        assert_eq!(way(&f(&[r"\\srv\one\x"]), r"\\srv\two", false, false), Way::Copy);
+        assert_eq!(way(&f(&[r"\\srv\one\x"]), r"\\srv\One\b", false, false), Way::Move);
         // Where they are already, only a copy makes sense.
         assert_eq!(way(&f(&[r"C:\a\x"]), r"C:\a", false, false), Way::No);
         assert_eq!(way(&f(&[r"C:\a\x"]), r"C:\a\", true, false), Way::Copy);

@@ -1,9 +1,12 @@
 use crate::dir::Handle;
-use crate::util::text;
+use crate::util::{dword, owned, setting, text};
+use brisk_core::path;
 use windows::core::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -11,19 +14,18 @@ pub enum Kind {
     Removable,
     Network,
     Disc,
+    /// A folder that OneDrive or a program like it keeps the same here and with them.
+    Cloud,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive {
-    pub letter: char,
+    pub path: String,
     pub label: String,
     pub kind: Kind,
     pub free: u64,
     pub total: u64,
 }
 impl Drive {
-    pub fn path(&self) -> String {
-        format!("{}:\\", self.letter)
-    }
     pub fn name(&self) -> String {
         let label = match self.kind {
             _ if !self.label.is_empty() => &self.label,
@@ -31,8 +33,12 @@ impl Drive {
             Kind::Removable => "USB Drive",
             Kind::Network => "Network Drive",
             Kind::Disc => "Disc",
+            Kind::Cloud => path::name(&self.path),
         };
-        format!("{label} ({}:)", self.letter)
+        match self.kind {
+            Kind::Cloud => label.into(),
+            _ => format!("{label} ({})", path::name(&self.path)),
+        }
     }
 }
 
@@ -63,7 +69,48 @@ pub fn quick(path: &str) -> bool {
 /// May take long if a network drive is out of reach, so not for the thread of the window.
 pub fn list() -> Vec<Drive> {
     let mask = unsafe { GetLogicalDrives() };
-    (0..26u8).filter(|i| mask >> i & 1 == 1).filter_map(|i| one((b'A' + i) as char)).collect()
+    let mut all: Vec<Drive> = (0..26u8).filter(|i| mask >> i & 1 == 1).filter_map(|i| one((b'A' + i) as char)).collect();
+    // Some have a letter of their own, and are there already.
+    all.extend(clouds().into_iter().filter(|c| !all.iter().any(|d| path::within(&c.path, &d.path) && path::within(&d.path, &c.path))).collect::<Vec<_>>());
+    all
+}
+/// Programs that keep files in the cloud tell Windows where in the side bar they want to be. That is asked here, so each of
+/// them is found, by its own name, and none that somebody has hidden there.
+fn clouds() -> Vec<Drive> {
+    let of = |id: String| {
+        let class = format!(r"Software\Classes\CLSID\{id}");
+        let bag = format!(r"{class}\Instance\InitPropertyBag");
+        if dword(&HSTRING::from(&class), w!("System.IsPinnedToNameSpaceTree")) == Some(0) {
+            return None;
+        }
+        let known = || {
+            let id = GUID::try_from(setting(&bag, "TargetKnownFolder")?.trim_matches(['{', '}'])).ok()?;
+            unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(owned)
+        };
+        let path = setting(&bag, "TargetFolderPath").or_else(known)?;
+        let path = if path.len() > 3 { path.trim_end_matches('\\').to_string() } else { path };
+        let there = std::path::Path::new(&path).is_dir();
+        there.then(|| Drive { label: setting(&class, "").unwrap_or_default(), path, kind: Kind::Cloud, free: 0, total: 0 })
+    };
+    let mut all: Vec<Drive> = keys(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace").into_iter().filter_map(of).collect();
+    all.sort_by_key(|d| d.name().to_lowercase());
+    all
+}
+/// The names of the keys below one of the user's.
+fn keys(key: &str) -> Vec<String> {
+    unsafe {
+        let mut h = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(key), None, KEY_READ, &mut h).is_err() {
+            return vec![];
+        }
+        let name = |i| {
+            let (mut b, mut n) = ([0u16; 256], 256);
+            RegEnumKeyExW(h, i, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_ok().then(|| text(&b))
+        };
+        let all = (0..).map_while(name).collect();
+        let _ = RegCloseKey(h);
+        all
+    }
 }
 fn one(letter: char) -> Option<Drive> {
     unsafe {
@@ -84,13 +131,29 @@ fn one(letter: char) -> Option<Drive> {
         if there {
             let _ = GetVolumeInformationW(&root, Some(&mut label), None, None, None, None);
         }
-        Some(Drive { letter, label: text(&label), kind, free, total })
+        Some(Drive { path: format!("{letter}:\\"), label: text(&label), kind, free, total })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_they_are_called() {
+        let d = |path: &str, label: &str, kind| Drive { path: path.into(), label: label.into(), kind, free: 0, total: 0 }.name();
+        assert_eq!(d(r"C:\", "", Kind::Fixed), "Local Disk (C:)");
+        assert_eq!(d(r"Z:\", "Films", Kind::Network), "Films (Z:)");
+        assert_eq!(d(r"C:\Users\Ada\OneDrive", "OneDrive - Personal", Kind::Cloud), "OneDrive - Personal");
+        assert_eq!(d(r"C:\Users\Ada\Dropbox", "", Kind::Cloud), "Dropbox");
+    }
+    #[test]
+    fn everything_listed_is_there_and_there_once() {
+        let all = list();
+        for d in &all {
+            assert!(d.kind == Kind::Network || std::path::Path::new(&d.path).is_dir(), "{d:?}");
+            assert_eq!(all.iter().filter(|o| o.path.eq_ignore_ascii_case(&d.path)).count(), 1);
+        }
+    }
     #[test]
     fn what_is_no_disk_is_not_quick() {
         assert!(!quick(r"\\server\share\x") && !quick("") && !quick("é") && !quick(r"1:\"));

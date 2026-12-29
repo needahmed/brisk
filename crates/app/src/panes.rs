@@ -73,6 +73,9 @@ impl App {
         if from.iter().all(|f| path::parent(f).is_some_and(|p| p.eq_ignore_ascii_case(&to))) {
             return self.say("Both sides show the same folder".into(), true, false);
         }
+        if path::server(&to).is_some() {
+            return self.say("Open a folder on the other side first".into(), true, false);
+        }
         let label = format!("{} {} to {}", crate::app::some(n, "item"), if cut { "moved" } else { "copied" }, path::name(&to));
         self.job(if cut { Job::Move { from, to } } else { Job::Copy { from, to } }, label, false);
     }

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "brisk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "brisk-core",
  "brisk-draw",
@@ -15,11 +15,11 @@ dependencies = [
 
 [[package]]
 name = "brisk-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "brisk-draw"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows",
  "windows-core",
@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "brisk-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "brisk-core",
  "windows",

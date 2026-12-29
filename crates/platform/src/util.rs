@@ -95,14 +95,24 @@ pub struct Look {
     /// 0xRRGGBB
     pub accent: Option<u32>,
 }
-fn dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+pub(crate) fn dword(key: &HSTRING, name: PCWSTR) -> Option<u32> {
     unsafe {
         let (mut v, mut n) = (0u32, 4u32);
         RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)).is_ok().then_some(v)
     }
 }
+/// A text the user has in the registry, with the names of folders in it (`%USERPROFILE%`) replaced.
+pub(crate) fn setting(key: &str, name: &str) -> Option<String> {
+    unsafe {
+        let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+        let mut b = vec![0u16; 1024];
+        let mut n = b.len() as u32 * 2;
+        let r = RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n));
+        r.is_ok().then(|| text(&b)).filter(|s| !s.is_empty())
+    }
+}
 pub fn look() -> Look {
-    let personal = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let personal = h!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     let mut anim = BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
@@ -111,7 +121,7 @@ pub fn look() -> Look {
         dark: dword(personal, w!("AppsUseLightTheme")) == Some(0),
         transparency: dword(personal, w!("EnableTransparency")) != Some(0),
         animations: anim.as_bool(),
-        accent: dword(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor")).map(|c| (c & 255) << 16 | c & 0xff00 | c >> 16 & 255),
+        accent: dword(h!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor")).map(|c| (c & 255) << 16 | c & 0xff00 | c >> 16 & 255),
     }
 }
 

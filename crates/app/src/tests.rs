@@ -645,3 +645,60 @@ fn how_it_is_set() {
     s.settle();
     assert!(s.app.spots.iter().rev().take_while(|s| s.act != Act::Nothing).all(|s| s.r.bottom() <= 200.0 && s.r.right() <= 460.0));
 }
+
+#[test]
+fn files_in_the_cloud_stay_there() {
+    let d = Dir::new("cloud");
+    // What a program for the cloud does to a file whose content it has taken away.
+    let ok = std::process::Command::new("attrib").args(["+O", &d.0.join("a2.txt").to_string_lossy()]).status().unwrap().success();
+    assert!(ok);
+    let mut s = d.stage();
+    let away: Vec<_> = s.app.tab().entries.iter().filter(|e| e.away()).map(|e| e.name.to_string()).collect();
+    assert_eq!(away, ["a2.txt"]);
+    let mut look = |name: &str| {
+        let (x, y) = s.find(name).unwrap();
+        s.click(x, y, Button::Left, false);
+        s.key(VK_SPACE, false, false);
+        let shown = s.app.preview.take().unwrap().shown.unwrap();
+        s.settle();
+        shown
+    };
+    assert!(matches!(look("a2.txt"), Shown::Away));
+    assert!(matches!(look("a1.txt"), Shown::Text(_)));
+}
+
+#[test]
+fn a_server_is_a_folder_like_any_other() {
+    let mut s = Stage::new(r"\\localhost", true, 1.0, 1180.0, 760.0);
+    s.app.act(Act::Hidden);
+    s.settle();
+    // Not every computer shares its disks.
+    let Some((x, y)) = s.find("C$") else { return };
+    // Nothing can be made or changed here, so nothing of the kind is offered.
+    let no = |a: &Act| matches!(a, Act::NewFolder | Act::NewFile | Act::Paste | Act::Cut | Act::Rename | Act::Bin | Act::Terminal);
+    let (l, before) = (s.app.lay.list, names(&s));
+    for (x, y) in [(x, y), (l.cx(), l.bottom() - 4.0)] {
+        s.click(x, y, Button::Right, false);
+        let m = s.app.menu.take().unwrap();
+        assert!(!m.items.iter().any(|i| no(&i.act)));
+        assert!(!m.items[0].is_line() && !m.items.last().unwrap().is_line() && !m.items.windows(2).any(|w| w[0].is_line() && w[1].is_line()));
+    }
+    for a in [Act::NewFolder, Act::Paste, Act::Bin, Act::Rename] {
+        s.app.toast = None;
+        s.app.act(a);
+        assert!(s.app.toast.as_ref().is_some_and(|t| t.bad) && s.app.rename.is_none());
+    }
+    s.settle();
+    let over = Held::Over { x: l.cx() as i32, y: l.bottom() as i32 - 4, ctrl: false, shift: false };
+    assert_eq!(s.app.held(over, &[r"C:\x.txt".into()]), Way::No);
+    assert_eq!(names(&s), before);
+    // In and out again, as everywhere.
+    s.click(x, y, Button::Left, true);
+    assert_eq!(s.app.tab().path, r"\\localhost\C$");
+    if s.app.tab().fault.is_none() {
+        assert!(names(&s).iter().any(|n| n.eq_ignore_ascii_case("Windows")));
+    }
+    s.app.act(Act::Up);
+    s.settle();
+    assert_eq!((s.app.tab().path.as_str(), s.app.tab().chosen()), (r"\\localhost", vec![r"\\localhost\C$".to_string()]));
+}
